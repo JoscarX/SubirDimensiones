@@ -34,10 +34,65 @@ namespace AnalisisOpiniones.ETL
 
             var settings = configuration.GetSection("Extraction");
             var stagingPath = Path.GetFullPath(settings["StagingPath"] ?? "Staging", folder);
+            var sourceConnection = configuration.GetConnectionString("Opiniones") ?? "";
+            var warehouseConnection = configuration.GetConnectionString("DataWarehouse") ?? "";
+            var exitCode = 0;
 
+            while (true)
+            {
+                PrintMenu();
+
+                var option = Console.ReadLine();
+                switch (option?.Trim())
+                {
+                    case null:
+                    case "0":
+                        return exitCode;
+                    case "1":
+                        exitCode = await ExtractOpinionsAsync(settings, folder, stagingPath, sourceConnection);
+                        break;
+                    case "2":
+                        exitCode = await LoadDimensionsAsync(sourceConnection, warehouseConnection, stagingPath);
+                        break;
+                    case "3":
+                        exitCode = await ExtractOpinionsAsync(settings, folder, stagingPath, sourceConnection);
+
+                        if (exitCode == 0)
+                        {
+                            exitCode = await LoadDimensionsAsync(sourceConnection, warehouseConnection, stagingPath);
+                        }
+                        else
+                        {
+                            Console.WriteLine("Carga de dimensiones omitida por errores de extracción.");
+                        }
+
+                        break;
+                    default:
+                        Console.WriteLine("Opción no válida.");
+                        break;
+                }
+            }
+        }
+
+        private static void PrintMenu()
+        {
+            Console.WriteLine("\nANÁLISIS DE OPINIONES");
+            Console.WriteLine("\n1. Extraer datos");
+            Console.WriteLine("2. Cargar dimensiones");
+            Console.WriteLine("3. Ejecutar proceso completo");
+            Console.WriteLine("0. Salir");
+            Console.Write("\nSeleccione una opción: ");
+        }
+
+        private static async Task<int> ExtractOpinionsAsync(
+            IConfiguration settings,
+            string folder,
+            string stagingPath,
+            string sourceConnection)
+        {
             using var httpClient = new HttpClient();
             var csv = new CsvService();
-            var database = new DatabaseService(configuration.GetConnectionString("Opiniones") ?? "");
+            var database = new DatabaseService(sourceConnection);
             var api = new ApiService(httpClient);
             var json = new JsonService(stagingPath);
 
@@ -63,6 +118,36 @@ namespace AnalisisOpiniones.ETL
             Console.WriteLine(success ? "Proceso finalizado correctamente." : "Proceso finalizado con errores.");
 
             return success ? 0 : 1;
+        }
+
+        private static async Task<int> LoadDimensionsAsync(
+            string sourceConnection,
+            string warehouseConnection,
+            string stagingPath)
+        {
+            Console.WriteLine("\nCARGA DE DIMENSIONES");
+
+            try
+            {
+                var dimensions = new DimensionService(sourceConnection, warehouseConnection);
+                var results = await dimensions.LoadAsync(stagingPath);
+
+                foreach (var result in results)
+                {
+                    var total = result.Inserted + result.Existing;
+                    Console.WriteLine(
+                        $"{result.Name}: {total} registros ({result.Inserted} insertados, {result.Existing} existentes)");
+                }
+
+                Console.WriteLine("Carga finalizada correctamente.");
+                return 0;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException
+                or InvalidDataException or SqlException or ArgumentException or InvalidOperationException)
+            {
+                Console.WriteLine($"Error en la carga de dimensiones: {error.Message}");
+                return 1;
+            }
         }
 
         private static async Task<int?> ExtractAsync(
