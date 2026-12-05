@@ -40,6 +40,11 @@ namespace AnalisisOpiniones.ETL.Services
             };
         }
 
+        internal static DateOnly GetCalendarDate(DateTimeOffset createdAt)
+        {
+            return DateOnly.FromDateTime(createdAt.DateTime);
+        }
+
         private async Task<(int Inserted, int Existing)> LoadProductsAsync(
             SqlConnection warehouse,
             SqlTransaction transaction)
@@ -204,7 +209,7 @@ namespace AnalisisOpiniones.ETL.Services
                             && value.ValueKind == JsonValueKind.String
                             && value.TryGetDateTimeOffset(out var createdAt))
                         {
-                            dates.Add(DateOnly.FromDateTime(createdAt.DateTime));
+                            dates.Add(GetCalendarDate(createdAt));
                         }
                     }
                 }

@@ -55,17 +55,10 @@ namespace AnalisisOpiniones.ETL
                         exitCode = await LoadDimensionsAsync(sourceConnection, warehouseConnection, stagingPath);
                         break;
                     case "3":
-                        exitCode = await ExtractOpinionsAsync(settings, folder, stagingPath, sourceConnection);
-
-                        if (exitCode == 0)
-                        {
-                            exitCode = await LoadDimensionsAsync(sourceConnection, warehouseConnection, stagingPath);
-                        }
-                        else
-                        {
-                            Console.WriteLine("Carga de dimensiones omitida por errores de extracción.");
-                        }
-
+                        exitCode = await LoadFactsAsync(warehouseConnection, stagingPath);
+                        break;
+                    case "4":
+                        exitCode = await RunCompleteAsync(settings, folder, stagingPath, sourceConnection, warehouseConnection);
                         break;
                     default:
                         Console.WriteLine("Opción no válida.");
@@ -79,9 +72,54 @@ namespace AnalisisOpiniones.ETL
             Console.WriteLine("\nANÁLISIS DE OPINIONES");
             Console.WriteLine("\n1. Extraer datos");
             Console.WriteLine("2. Cargar dimensiones");
-            Console.WriteLine("3. Ejecutar proceso completo");
+            Console.WriteLine("3. Cargar tabla de hechos");
+            Console.WriteLine("4. Ejecutar proceso ETL completo");
             Console.WriteLine("0. Salir");
             Console.Write("\nSeleccione una opción: ");
+        }
+
+        private static async Task<int> RunCompleteAsync(
+            IConfiguration settings,
+            string folder,
+            string stagingPath,
+            string sourceConnection,
+            string warehouseConnection)
+        {
+            var extraction = await ExtractOpinionsAsync(settings, folder, stagingPath, sourceConnection);
+            if (extraction != 0)
+            {
+                Console.WriteLine("Carga de dimensiones y hechos omitida por errores de extracción.");
+                return extraction;
+            }
+
+            var dimensions = await LoadDimensionsAsync(sourceConnection, warehouseConnection, stagingPath);
+            if (dimensions != 0)
+            {
+                Console.WriteLine("Carga de hechos omitida por errores en las dimensiones.");
+                return dimensions;
+            }
+
+            return await LoadFactsAsync(warehouseConnection, stagingPath);
+        }
+
+        private static async Task<int> LoadFactsAsync(string warehouseConnection, string stagingPath)
+        {
+            Console.WriteLine("\nCARGA DE HECHOS");
+
+            try
+            {
+                var facts = new FactService(warehouseConnection);
+                await facts.LoadAsync(stagingPath);
+
+                Console.WriteLine("Carga de hechos finalizada.");
+                return 0;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException
+                or InvalidDataException or SqlException or ArgumentException or InvalidOperationException)
+            {
+                Console.WriteLine($"Error en la carga de hechos: {error.Message}");
+                return 1;
+            }
         }
 
         private static async Task<int> ExtractOpinionsAsync(
